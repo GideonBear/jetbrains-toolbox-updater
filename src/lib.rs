@@ -52,8 +52,11 @@ impl JetBrainsToolboxInstallation {
         F: FnMut(&PathBuf, &mut serde_json::Value) -> Result<(), UpdateError>,
     {
         for file in fs::read_dir(&self.channels)? {
-            let file = file?;
-            self.update_channel(file.path(), &mut operation)?;
+            let path = file?.path();
+            if path.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            self.update_channel(path, &mut operation)?;
         }
         Ok(())
     }
