@@ -20,6 +20,12 @@ pub struct JetBrainsToolboxInstallation {
     log: PathBuf,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Config {
+    /// Skip waiting for Toolbox to restart itself after a self-update is ready.
+    pub skip_self_update_restart_wait: bool,
+}
+
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum UpdateError {
@@ -240,11 +246,19 @@ fn kill_all() -> Result<bool, UpdateError> {
 pub fn update_jetbrains_toolbox(
     installation: JetBrainsToolboxInstallation,
 ) -> Result<(), UpdateError> {
-    _update_jetbrains_toolbox::<false>(installation)
+    update_jetbrains_toolbox_with_config(installation, Config::default())
+}
+
+pub fn update_jetbrains_toolbox_with_config(
+    installation: JetBrainsToolboxInstallation,
+    config: Config,
+) -> Result<(), UpdateError> {
+    _update_jetbrains_toolbox::<false>(installation, config)
 }
 
 fn _update_jetbrains_toolbox<const IS_RECURSIVE: bool>(
     installation: JetBrainsToolboxInstallation,
+    config: Config,
 ) -> Result<(), UpdateError> {
     // Close the app if it's open
     let toolbox_was_open = kill_all()?;
@@ -252,7 +266,7 @@ fn _update_jetbrains_toolbox<const IS_RECURSIVE: bool>(
     // Modify the configuration to enable automatic updates
     let skipped_channels = change_config(&installation)?;
 
-    let redo = match actual_update(&installation) {
+    let redo = match actual_update(&installation, config) {
         Err(e) => {
             println!("Unexpected error encountered, resetting configuration to previous state");
             reset_config(&installation, skipped_channels)?;
@@ -281,14 +295,17 @@ fn _update_jetbrains_toolbox<const IS_RECURSIVE: bool>(
             return Err(UpdateError::DoubleToolboxSelfUpdate);
         }
 
-        _update_jetbrains_toolbox::<true>(installation)
+        _update_jetbrains_toolbox::<true>(installation, config)
     } else {
         Ok(())
     }
 }
 
 /// Returns redo
-fn actual_update(installation: &JetBrainsToolboxInstallation) -> Result<bool, UpdateError> {
+fn actual_update(
+    installation: &JetBrainsToolboxInstallation,
+    config: Config,
+) -> Result<bool, UpdateError> {
     let mut redo = false;
 
     // Start the app in the background
@@ -362,6 +379,10 @@ fn actual_update(installation: &JetBrainsToolboxInstallation) -> Result<bool, Up
                     println!("Update finished, waiting for other update(s) to finish");
                 }
             } else if line.contains("Awaiting user action or background state to install.") {
+                if config.skip_self_update_restart_wait {
+                    println!("Skipping wait for Toolbox self-update restart");
+                    break;
+                }
                 println!(
                     "Toolbox self-update is ready. The self-update will apply automatically \
                     in 60 seconds if you don't open Toolbox, but you can also click \
@@ -451,4 +472,14 @@ fn reset_config(
         Ok(())
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Config;
+
+    #[test]
+    fn default_config_does_not_skip_self_update_restart_wait() {
+        assert!(!Config::default().skip_self_update_restart_wait);
+    }
 }
