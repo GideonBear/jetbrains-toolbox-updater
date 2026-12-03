@@ -30,9 +30,9 @@ The process is as follows:
 6. Restart JetBrains Toolbox if it was open
 
 Library users can set `Config::skip_self_update_restart_wait` and call
-`update_jetbrains_toolbox_with_config` to return as soon as Toolbox reports that
-a self-update is ready, instead of waiting for Toolbox to restart itself. The
-default `Config` preserves the usual wait.
+`update_jetbrains_toolbox_with_config` to avoid waiting for Toolbox's
+self-update restart. The updater continues monitoring IDE updates and waits for
+them to finish. The default `Config` preserves the usual wait.
 
 ## MSRV
 

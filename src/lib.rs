@@ -307,6 +307,7 @@ fn actual_update(
     config: Config,
 ) -> Result<bool, UpdateError> {
     let mut redo = false;
+    let mut self_update_ready = false;
 
     // Start the app in the background
     println!("Starting Toolbox");
@@ -379,9 +380,11 @@ fn actual_update(
                     println!("Update finished, waiting for other update(s) to finish");
                 }
             } else if line.contains("Awaiting user action or background state to install.") {
-                if config.skip_self_update_restart_wait {
+                if config.skip_self_update_restart_wait && !self_update_ready {
                     println!("Skipping wait for Toolbox self-update restart");
-                    break;
+                    disregard_self_update(&mut updates, &mut startup_time);
+                    self_update_ready = true;
+                    continue;
                 }
                 println!(
                     "Toolbox self-update is ready. The self-update will apply automatically \
@@ -394,6 +397,10 @@ fn actual_update(
                 // The self-update does abide by "Downloading from" and "Correct checksum for", but
                 // since it restarted itself, the state is messed up. We want to redo the entire process once now.
                 redo = true;
+                if config.skip_self_update_restart_wait {
+                    println!("Toolbox restarted itself; resuming the update process");
+                    break;
+                }
                 // Somehow even manually killing the process it's waiting for doesn't convince it.
                 // The only way to continue the self-update process is by waiting for the timeout.
                 println!(
@@ -429,6 +436,11 @@ fn actual_update(
     }
 
     Ok(redo)
+}
+
+fn disregard_self_update(updates: &mut u32, startup_time: &mut Option<Instant>) {
+    *updates = updates.saturating_sub(1);
+    *startup_time = Some(Instant::now());
 }
 
 fn change_config(installation: &JetBrainsToolboxInstallation) -> Result<Vec<PathBuf>, UpdateError> {
@@ -476,10 +488,34 @@ fn reset_config(
 
 #[cfg(test)]
 mod tests {
-    use super::Config;
+    use super::{Config, disregard_self_update};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn default_config_does_not_skip_self_update_restart_wait() {
         assert!(!Config::default().skip_self_update_restart_wait);
+    }
+
+    #[test]
+    fn skipping_self_update_wait_keeps_ide_updates_pending_and_resets_idle_timer() {
+        let mut pending_updates = 2;
+        let old_startup_time = Instant::now() - Duration::from_secs(30);
+        let mut startup_time = Some(old_startup_time);
+
+        disregard_self_update(&mut pending_updates, &mut startup_time);
+
+        assert_eq!(pending_updates, 1);
+        assert!(startup_time.unwrap() > old_startup_time);
+    }
+
+    #[test]
+    fn skipping_self_update_wait_does_not_underflow_without_pending_updates() {
+        let mut pending_updates = 0;
+        let mut startup_time = None;
+
+        disregard_self_update(&mut pending_updates, &mut startup_time);
+
+        assert_eq!(pending_updates, 0);
+        assert!(startup_time.is_some());
     }
 }
