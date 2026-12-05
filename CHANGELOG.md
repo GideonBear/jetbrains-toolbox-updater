@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.0.2](https://github.com/GideonBear/jetbrains-toolbox-updater/compare/v6.0.1...v6.0.2) - 2026-12-05
+
+### Fixed
+- ignore non-json files in channels directory ([#164](https://github.com/GideonBear/jetbrains-toolbox-updater/pull/164))
+- fix grammar in self-update message
+
 ## [6.0.1](https://github.com/GideonBear/jetbrains-toolbox-updater/compare/v6.0.0...v6.0.1) - 2026-05-20
 
 ### Fixed
