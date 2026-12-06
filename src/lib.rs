@@ -25,6 +25,7 @@ pub struct JetBrainsToolboxInstallation {
 pub enum UpdateError {
     Io(io::Error),
     Json(serde_json::Error),
+    Sysinfo(sysinfo::Error),
     InvalidChannel,
     CouldNotTerminate(String),
     PrematureExit,
@@ -43,6 +44,12 @@ impl From<io::Error> for UpdateError {
 impl From<serde_json::Error> for UpdateError {
     fn from(err: serde_json::Error) -> Self {
         Self::Json(err)
+    }
+}
+
+impl From<sysinfo::Error> for UpdateError {
+    fn from(err: sysinfo::Error) -> Self {
+        Self::Sysinfo(err)
     }
 }
 
@@ -195,7 +202,7 @@ pub fn find_jetbrains_toolbox() -> Result<JetBrainsToolboxInstallation, FindErro
 /// Returns if it was open
 fn kill_all() -> Result<bool, UpdateError> {
     println!("Killing Toolbox");
-    let mut sys = System::new_all();
+    let mut sys = System::new_all()?;
     sys.refresh_all();
     // TODO: this might not work on other platforms; look at this when adding support for Windows/MacOS
     let processes = sys
