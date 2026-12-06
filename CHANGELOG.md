@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add an option to skip waiting for Toolbox to restart after a self-update is ready
+
 ## [6.0.1](https://github.com/GideonBear/jetbrains-toolbox-updater/compare/v6.0.0...v6.0.1) - 2026-05-20
 
 ### Fixed

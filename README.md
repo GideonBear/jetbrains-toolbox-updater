@@ -29,6 +29,11 @@ The process is as follows:
 5. Quit and reset the configuration
 6. Restart JetBrains Toolbox if it was open
 
+Library users can set `Config::skip_self_update_restart_wait` and call
+`update_jetbrains_toolbox_with_config` to avoid waiting for Toolbox's
+self-update restart. The updater continues monitoring IDE updates and waits for
+them to finish. The default `Config` preserves the usual wait.
+
 ## MSRV
 
 Find the current MSRV in `Cargo.toml` under `rust-version`. This MSRV will only be bumped in a major release.
