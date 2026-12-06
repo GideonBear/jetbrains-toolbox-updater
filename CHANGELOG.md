@@ -12,6 +12,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking changes
 - bump MSRV to 1.88.0 ([#169](https://github.com/GideonBear/jetbrains-toolbox-updater/pull/169))
 
+  jetbrains-toolbox-updater v7.0.0 bumps the MSRV (minimum supported Rust version) from 1.88.0 to 1.95.0. This is not a breaking changes for users.
+
+- build binaries on Ubuntu 24.04 ([#167](https://github.com/GideonBear/jetbrains-toolbox-updater/pull/167))
+
+  This release upgrades the Ubuntu version used to build the binaries from 22.04 to 24.04, as GitHub is retiring the ubuntu-22.04 runners.
+  This means the `x86_64-unknown-linux-gnu` release asset now requires **glibc 2.38 or newer**.
+  (It previously required glibc 2.34 or newer).
+
+  These distros can no longer run the GNU build:
+  * Ubuntu 22.04 and derivatives such as Linux Mint 21.x
+  * Debian 12 (bookworm), including Raspberry Pi OS bookworm
+  * RHEL / AlmaLinux / Rocky Linux 9
+
+  What you can do if you are on one of these distributions:
+  * Upgrade your distribution
+  * Build jetbrains-toolbox-updater from source
+
 ### Fixed
 - ignore non-json files in channels directory ([#164](https://github.com/GideonBear/jetbrains-toolbox-updater/pull/164))
 - fix grammar in self-update message
