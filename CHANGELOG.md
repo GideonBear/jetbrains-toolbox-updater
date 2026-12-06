@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking changes
 - bump MSRV to 1.88.0 ([#169](https://github.com/GideonBear/jetbrains-toolbox-updater/pull/169))
 
-  jetbrains-toolbox-updater v7.0.0 bumps the MSRV (minimum supported Rust version) from 1.88.0 to 1.95.0. This is not a breaking changes for users.
+  jetbrains-toolbox-updater v7.0.0 bumps the MSRV (minimum supported Rust version) from 1.88.0 to 1.95.0. This is not a breaking change for users.
 
 - build binaries on Ubuntu 24.04 ([#167](https://github.com/GideonBear/jetbrains-toolbox-updater/pull/167))
 
