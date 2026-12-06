@@ -11,7 +11,7 @@ use std::process::{Child, Command};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use std::{fs, io};
-use sysinfo::{Process, System};
+use sysinfo::{Process, ProcessRefreshKind, RefreshKind, System, UpdateKind};
 
 #[derive(Debug, Clone)]
 pub struct JetBrainsToolboxInstallation {
@@ -202,8 +202,10 @@ pub fn find_jetbrains_toolbox() -> Result<JetBrainsToolboxInstallation, FindErro
 /// Returns if it was open
 fn kill_all() -> Result<bool, UpdateError> {
     println!("Killing Toolbox");
-    let mut sys = System::new_all()?;
-    sys.refresh_all();
+    let sys = System::new_with_specifics(
+        RefreshKind::nothing()
+            .with_processes(ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet)),
+    )?;
     // TODO: this might not work on other platforms; look at this when adding support for Windows/MacOS
     let processes = sys
         .processes()
