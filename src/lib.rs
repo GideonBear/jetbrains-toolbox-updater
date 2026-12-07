@@ -4,14 +4,16 @@ use log::debug;
 use std::env::home_dir;
 use std::fs::File;
 use std::io::{BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 #[cfg(target_os = "linux")]
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use std::{fs, io};
-use sysinfo::{Process, System};
+use sysinfo::{Process, ProcessRefreshKind, RefreshKind, System, UpdateKind};
 
 #[derive(Debug, Clone)]
 pub struct JetBrainsToolboxInstallation {
@@ -25,6 +27,7 @@ pub struct JetBrainsToolboxInstallation {
 pub enum UpdateError {
     Io(io::Error),
     Json(serde_json::Error),
+    Sysinfo(sysinfo::Error),
     InvalidChannel,
     CouldNotTerminate(String),
     PrematureExit,
@@ -46,14 +49,23 @@ impl From<serde_json::Error> for UpdateError {
     }
 }
 
+impl From<sysinfo::Error> for UpdateError {
+    fn from(err: sysinfo::Error) -> Self {
+        Self::Sysinfo(err)
+    }
+}
+
 impl JetBrainsToolboxInstallation {
     fn update_all_channels<F>(&self, mut operation: F) -> Result<(), UpdateError>
     where
         F: FnMut(&PathBuf, &mut serde_json::Value) -> Result<(), UpdateError>,
     {
         for file in fs::read_dir(&self.channels)? {
-            let file = file?;
-            self.update_channel(file.path(), &mut operation)?;
+            let path = file?.path();
+            if path.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            self.update_channel(path, &mut operation)?;
         }
         Ok(())
     }
@@ -77,8 +89,17 @@ impl JetBrainsToolboxInstallation {
         Ok(())
     }
 
-    fn start_minimized(&self) -> io::Result<Child> {
-        Command::new(&self.binary).arg("--minimize").spawn()
+    fn start_minimized(&self, detached: bool) -> io::Result<Child> {
+        let mut cmd = Command::new(&self.binary);
+        cmd.arg("--minimize");
+        if detached {
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(unix)]
+            cmd.process_group(0);
+        }
+        cmd.spawn()
     }
 }
 
@@ -192,33 +213,35 @@ pub fn find_jetbrains_toolbox() -> Result<JetBrainsToolboxInstallation, FindErro
 /// Returns if it was open
 fn kill_all() -> Result<bool, UpdateError> {
     println!("Killing Toolbox");
-    let mut sys = System::new_all();
-    sys.refresh_all();
+    let sys = System::new_with_specifics(
+        RefreshKind::nothing()
+            .with_processes(ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet)),
+    )?;
     // TODO: this might not work on other platforms; look at this when adding support for Windows/MacOS
     let processes = sys
         .processes()
         .values()
         .filter_map(|p| {
-            let exe = p.exe()?; // Skip if no exe available
-            let name = p.name();
-            match exe.file_name().ok_or(UpdateError::CouldNotTerminate(
-                "Error getting file_name".to_owned(),
-            )) {
-                // There are some weird quirks with processes here.
-                //  psutil in python never had a problem with this, but sysinfo
-                //  results in three different processes.
-                //  In addition to that, there are some other child processes with weird names,
-                //  and the names are cut off to 15 characters.
-                //  Doing it like this results in killing only those three, which is
-                //  probably the best approach.
-                Ok(file_name)
-                    if file_name == "jetbrains-toolbox"
-                        && name.to_str()?.starts_with("jetbrains") =>
-                {
-                    Some(Ok(p))
+            let name_str = p.name().to_str()?;
+            let matches_comm = name_str.starts_with("jetbrains-toolb")
+                || name_str.starts_with("jetbrains-toolbox");
+            match p.exe() {
+                Some(exe) => {
+                    match exe.file_name().ok_or(UpdateError::CouldNotTerminate(
+                        "Error getting file_name".to_owned(),
+                    )) {
+                        Ok(file_name)
+                            if file_name == "jetbrains-toolbox"
+                                || (file_name != "jetbrains-toolbox-updater" && matches_comm) =>
+                        {
+                            Some(Ok(p))
+                        }
+                        Ok(_) => None,
+                        Err(e) => Some(Err(e)),
+                    }
                 }
-                Ok(_) => None,          // Skip items that don't match
-                Err(e) => Some(Err(e)), // Propagate the error
+                None if matches_comm => Some(Ok(p)),
+                None => None,
             }
         })
         .collect::<Result<Vec<&Process>, UpdateError>>()?;
@@ -264,7 +287,7 @@ fn _update_jetbrains_toolbox<const IS_RECURSIVE: bool>(
     // Restart the app if it was open
     if toolbox_was_open {
         println!("Re-opening Toolbox");
-        installation.start_minimized()?;
+        let _ = installation.start_minimized(true)?;
     }
 
     if redo {
@@ -290,7 +313,7 @@ fn actual_update(installation: &JetBrainsToolboxInstallation) -> Result<bool, Up
 
     // Start the app in the background
     println!("Starting Toolbox");
-    installation.start_minimized()?;
+    let mut child = installation.start_minimized(false)?;
 
     // Monitor the logs for possible updates, and wait until they're complete
     let mut updates: u32 = 0;
@@ -400,8 +423,14 @@ fn actual_update(installation: &JetBrainsToolboxInstallation) -> Result<bool, Up
 
     // Quit the app
     if !kill_all()? {
-        // We expect it to be running.
-        return Err(UpdateError::PrematureExit);
+        match child.try_wait()? {
+            Some(status) if status.success() => {}
+            Some(_) => return Err(UpdateError::PrematureExit),
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
     }
 
     Ok(redo)
