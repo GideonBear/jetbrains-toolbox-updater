@@ -7,11 +7,46 @@ use std::io::{BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write as 
 #[cfg(target_os = "linux")]
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use std::{fs, io};
-use sysinfo::{Process, ProcessRefreshKind, RefreshKind, System, UpdateKind};
+use sysinfo::{Process, System};
+
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+fn install_sigint_handler() -> Result<(), io::Error> {
+    unsafe extern "C" fn on_sigint(sig: libc::c_int) {
+        if INTERRUPTED.swap(true, Ordering::SeqCst) {
+            unsafe {
+                libc::signal(sig, libc::SIG_DFL);
+                libc::raise(sig);
+            }
+        }
+    }
+
+    unsafe {
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = on_sigint as *const () as usize;
+        sa.sa_flags = libc::SA_RESTART;
+        libc::sigemptyset(&mut sa.sa_mask);
+        if libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn install_sigint_handler() -> Result<(), io::Error> {
+    Ok(())
+}
+
+fn is_interrupted() -> bool {
+    INTERRUPTED.load(Ordering::SeqCst)
+}
 
 #[derive(Debug, Clone)]
 pub struct JetBrainsToolboxInstallation {
@@ -33,6 +68,7 @@ pub enum UpdateError {
     StartupFusAssistantTimeout,
     DoubleStartupFusAssistant,
     BadLog(String),
+    Interrupted,
 }
 
 impl From<io::Error> for UpdateError {
@@ -88,7 +124,11 @@ impl JetBrainsToolboxInstallation {
     }
 
     fn start_minimized(&self) -> io::Result<Child> {
-        Command::new(&self.binary).arg("--minimize").spawn()
+        Command::new(&self.binary)
+            .arg("--minimize")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
     }
 }
 
@@ -202,10 +242,8 @@ pub fn find_jetbrains_toolbox() -> Result<JetBrainsToolboxInstallation, FindErro
 /// Returns if it was open
 fn kill_all() -> Result<bool, UpdateError> {
     println!("Killing Toolbox");
-    let sys = System::new_with_specifics(
-        RefreshKind::nothing()
-            .with_processes(ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet)),
-    )?;
+    let mut sys = System::new_all()?;
+    sys.refresh_all();
     // TODO: this might not work on other platforms; look at this when adding support for Windows/MacOS
     let processes = sys
         .processes()
@@ -249,6 +287,8 @@ fn kill_all() -> Result<bool, UpdateError> {
 pub fn update_jetbrains_toolbox(
     installation: JetBrainsToolboxInstallation,
 ) -> Result<(), UpdateError> {
+    INTERRUPTED.store(false, Ordering::SeqCst);
+    install_sigint_handler()?;
     _update_jetbrains_toolbox::<false>(installation)
 }
 
@@ -263,8 +303,17 @@ fn _update_jetbrains_toolbox<const IS_RECURSIVE: bool>(
 
     let redo = match actual_update(&installation) {
         Err(e) => {
-            println!("Unexpected error encountered, resetting configuration to previous state");
+            if matches!(e, UpdateError::Interrupted) {
+                println!("SIGINT received, cleaning up configuration and processes");
+            } else {
+                println!("Unexpected error encountered, resetting configuration to previous state");
+            }
             reset_config(&installation, skipped_channels)?;
+            println!("Cleaned up configuration");
+            if toolbox_was_open {
+                println!("Re-opening Toolbox");
+                installation.start_minimized()?;
+            }
             return Err(e);
         }
         Ok(redo) => redo,
@@ -272,6 +321,7 @@ fn _update_jetbrains_toolbox<const IS_RECURSIVE: bool>(
 
     // Reset the configuration
     reset_config(&installation, skipped_channels)?;
+    println!("Cleaned up configuration");
 
     // Restart the app if it was open
     if toolbox_was_open {
@@ -302,7 +352,7 @@ fn actual_update(installation: &JetBrainsToolboxInstallation) -> Result<bool, Up
 
     // Start the app in the background
     println!("Starting Toolbox");
-    installation.start_minimized()?;
+    let mut child = installation.start_minimized()?;
 
     // Monitor the logs for possible updates, and wait until they're complete
     let mut updates: u32 = 0;
@@ -314,6 +364,13 @@ fn actual_update(installation: &JetBrainsToolboxInstallation) -> Result<bool, Up
     let mut file = BufReader::new(file);
     file.seek(SeekFrom::End(0))?;
     loop {
+        if is_interrupted() {
+            println!("Stopping background Toolbox process");
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(UpdateError::Interrupted);
+        }
+
         // If 60 seconds pass without the startup event happening, something's wrong.
         //  Even if there are updates found.
         if startup_time.is_none() && start_time + Duration::from_secs(60) < Instant::now() {
