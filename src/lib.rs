@@ -4,10 +4,12 @@ use log::debug;
 use std::env::home_dir;
 use std::fs::File;
 use std::io::{BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 #[cfg(target_os = "linux")]
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use std::{fs, io};
@@ -87,8 +89,17 @@ impl JetBrainsToolboxInstallation {
         Ok(())
     }
 
-    fn start_minimized(&self) -> io::Result<Child> {
-        Command::new(&self.binary).arg("--minimize").spawn()
+    fn start_minimized(&self, detached: bool) -> io::Result<Child> {
+        let mut cmd = Command::new(&self.binary);
+        cmd.arg("--minimize");
+        if detached {
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(unix)]
+            cmd.process_group(0);
+        }
+        cmd.spawn()
     }
 }
 
@@ -211,26 +222,26 @@ fn kill_all() -> Result<bool, UpdateError> {
         .processes()
         .values()
         .filter_map(|p| {
-            let exe = p.exe()?; // Skip if no exe available
-            let name = p.name();
-            match exe.file_name().ok_or(UpdateError::CouldNotTerminate(
-                "Error getting file_name".to_owned(),
-            )) {
-                // There are some weird quirks with processes here.
-                //  psutil in python never had a problem with this, but sysinfo
-                //  results in three different processes.
-                //  In addition to that, there are some other child processes with weird names,
-                //  and the names are cut off to 15 characters.
-                //  Doing it like this results in killing only those three, which is
-                //  probably the best approach.
-                Ok(file_name)
-                    if file_name == "jetbrains-toolbox"
-                        && name.to_str()?.starts_with("jetbrains") =>
-                {
-                    Some(Ok(p))
+            let name_str = p.name().to_str()?;
+            let matches_comm = name_str.starts_with("jetbrains-toolb")
+                || name_str.starts_with("jetbrains-toolbox");
+            match p.exe() {
+                Some(exe) => {
+                    match exe.file_name().ok_or(UpdateError::CouldNotTerminate(
+                        "Error getting file_name".to_owned(),
+                    )) {
+                        Ok(file_name)
+                            if file_name == "jetbrains-toolbox"
+                                || (file_name != "jetbrains-toolbox-updater" && matches_comm) =>
+                        {
+                            Some(Ok(p))
+                        }
+                        Ok(_) => None,
+                        Err(e) => Some(Err(e)),
+                    }
                 }
-                Ok(_) => None,          // Skip items that don't match
-                Err(e) => Some(Err(e)), // Propagate the error
+                None if matches_comm => Some(Ok(p)),
+                None => None,
             }
         })
         .collect::<Result<Vec<&Process>, UpdateError>>()?;
@@ -276,7 +287,7 @@ fn _update_jetbrains_toolbox<const IS_RECURSIVE: bool>(
     // Restart the app if it was open
     if toolbox_was_open {
         println!("Re-opening Toolbox");
-        installation.start_minimized()?;
+        let _ = installation.start_minimized(true)?;
     }
 
     if redo {
@@ -302,7 +313,7 @@ fn actual_update(installation: &JetBrainsToolboxInstallation) -> Result<bool, Up
 
     // Start the app in the background
     println!("Starting Toolbox");
-    installation.start_minimized()?;
+    let mut child = installation.start_minimized(false)?;
 
     // Monitor the logs for possible updates, and wait until they're complete
     let mut updates: u32 = 0;
@@ -412,8 +423,14 @@ fn actual_update(installation: &JetBrainsToolboxInstallation) -> Result<bool, Up
 
     // Quit the app
     if !kill_all()? {
-        // We expect it to be running.
-        return Err(UpdateError::PrematureExit);
+        match child.try_wait()? {
+            Some(status) if status.success() => {}
+            Some(_) => return Err(UpdateError::PrematureExit),
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
     }
 
     Ok(redo)
