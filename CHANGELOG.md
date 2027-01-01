@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.0.1](https://github.com/GideonBear/jetbrains-toolbox-updater/compare/v7.0.0...v7.0.1) - 2027-01-01
+
+### Fixed
+- rewind partial log lines without a trailing newline
+
 ## [7.0.0](https://github.com/GideonBear/jetbrains-toolbox-updater/compare/v6.0.1...v7.0.0) - 2026-12-06
 
 ### Breaking changes
