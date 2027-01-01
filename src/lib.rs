@@ -334,7 +334,7 @@ fn actual_update(installation: &JetBrainsToolboxInstallation) -> Result<bool, Up
         let mut line = String::new();
         file.read_line(&mut line)?;
 
-        if line.is_empty() {
+        if !line.ends_with('\n') {
             // There is no new full line, so seek back to before the (possibly partial) line was read,
             //  and sleep for a bit.
             file.seek(SeekFrom::Start(curr_position))?;
